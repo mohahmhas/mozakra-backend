@@ -21,6 +21,7 @@ export class SessionController {
     const sessions =
       await this.service.getUserSessions(
         req.user!.id,
+        req.user!.sessionId,
       );
 
     res.status(200).json({

@@ -13,18 +13,19 @@ export class SessionService {
     private readonly sessionRepository = new SessionRepository(),
   ) {}
 
-  async getUserSessions(userId: string) {
-    return this.sessionRepository.findByUserIdForManagement(userId);
+
+  async getUserSessions(userId: string, currentSessionId: string) {
+    const sessions = await this.sessionRepository.findByUserIdForManagement(userId);
+    return sessions.map((session) => ({
+      ...session,
+      isCurrent: session.id === currentSessionId,
+    }));
   }
 
-  async revokeSession(
-    userId: string,
-    sessionId: string,
-  ): Promise<void> {
-    const session =
-      await this.sessionRepository.findById(sessionId);
+   async revokeSession(userId: string, sessionId: string): Promise<void> {
+    const session = await this.sessionRepository.findById(sessionId);
 
-    if (!session) {
+    if (!session || session.userId !== userId) {
       throw new AppError({
         statusCode: HTTP_STATUS.NOT_FOUND,
         code: ERROR_CODES.SESSION_NOT_FOUND,
@@ -32,18 +33,10 @@ export class SessionService {
       });
     }
 
-    if (session.userId !== userId) {
-      throw new AppError({
-        statusCode: HTTP_STATUS.FORBIDDEN,
-        code: ERROR_CODES.FORBIDDEN,
-        message: 'You cannot revoke this session.',
-      });
-    }
-
-    await this.sessionRepository.delete(sessionId);
+    await this.sessionRepository.revokeById(sessionId, 'USER_REVOKED');
   }
 
   async revokeAllSessions(userId: string): Promise<void> {
-    await this.sessionRepository.deleteAllByUserId(userId);
+    await this.sessionRepository.revokeAllByUserId(userId, 'USER_REVOKED_ALL');
   }
 }

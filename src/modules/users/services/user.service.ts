@@ -34,9 +34,16 @@ export class UserService {
     }
 
     return {
-      id: user.id,
+       id: user.id,
       name: user.name,
       email: user.email,
+      phone: user.phone,
+      avatarUrl: user.avatarUrl,
+      birthDate: user.birthDate,
+      gender: user.gender,
+      role: user.role,
+      isEmailVerified: user.isEmailVerified,
+      isPhoneVerified: user.isPhoneVerified,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
     };
@@ -67,13 +74,12 @@ export class UserService {
     }
   const updateData: Prisma.UserUpdateInput = {};
 
-if (data.name !== undefined) {
-  updateData.name = data.name;
-}
-
-if (data.email !== undefined) {
-  updateData.email = data.email;
-}
+  if (data.name !== undefined) updateData.name = data.name;
+    if (data.email !== undefined) updateData.email = data.email;
+    if (data.phone !== undefined) updateData.phone = data.phone;
+    if (data.avatarUrl !== undefined) updateData.avatarUrl = data.avatarUrl;
+    if (data.birthDate !== undefined) updateData.birthDate = data.birthDate;
+    if (data.gender !== undefined) updateData.gender = data.gender;
     const user =
       await this.repository.update(
         userId,
@@ -81,9 +87,16 @@ if (data.email !== undefined) {
       );
 
     return {
-      id: user.id,
+   id: user.id,
       name: user.name,
       email: user.email,
+      phone: user.phone,
+      avatarUrl: user.avatarUrl,
+      birthDate: user.birthDate,
+      gender: user.gender,
+      role: user.role,
+      isEmailVerified: user.isEmailVerified,
+      isPhoneVerified: user.isPhoneVerified,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
     };
@@ -107,39 +120,39 @@ if (data.email !== undefined) {
     await this.repository.delete(userId);
   }
 
-  async changePassword(
-    usrId: string,
-    data: ChangePasswordInput,
-  ): Promise<void> {
-    const user = await this.repository.findById(usrId);
-    if(!user){
+async changePassword(userId: string, data: ChangePasswordInput): Promise<void> {
+    const user = await this.repository.findById(userId);
+
+    if (!user) {
       throw new AppError({
         statusCode: HTTP_STATUS.NOT_FOUND,
         code: ERROR_CODES.USER_NOT_FOUND,
         message: 'User not found.',
       });
     }
+
     const isCurrentPasswordValid = await comparePassword(
       data.currentPassword,
       user.password,
     );
-    if(!isCurrentPasswordValid){
+
+    if (!isCurrentPasswordValid) {
       throw new AppError({
         statusCode: HTTP_STATUS.UNAUTHORIZED,
         code: ERROR_CODES.INVALID_CREDENTIALS,
-        message: 'Invalid email or password',
+        message: 'Current password is incorrect.',
       });
     }
 
-  const hashedPassword =
-    await hashPassword(data.newPassword);
+    const hashedPassword = await hashPassword(data.newPassword);
 
-    await this.repository.update(
-      usrId,
-      {
-        password: hashedPassword,
-      },
+    await this.repository.update(userId, {
+      password: hashedPassword,
+    });
+
+    await this.sessionRepository.revokeAllByUserId(
+      userId,
+      'PASSWORD_CHANGED',
     );
-    await this.sessionRepository.deleteAllByUserId(usrId);
   }
 }

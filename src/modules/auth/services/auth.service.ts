@@ -1,25 +1,24 @@
+import { randomUUID } from 'node:crypto';
 import { AuthRepository } from '../repositories/auth.repository.js';
 import { SessionRepository } from "../repositories/session.repository.js";
-
-
 import type { RegisterInput } from '../schemas/register.schema.js';
-
 import type { LoginSchema } from '../schemas/login.schema.js';
-
 import { AppError } from '../../../common/errors/app-error.js';
-
 import { HTTP_STATUS } from '../../../common/constants/http-status.js';
-import { ERROR_CODES } from '../../../common/constants/error-codes.js';
-
+import { ERROR_CODES, type ErrorCode } from '../../../common/constants/error-codes.js';
 import { hashPassword } from '../../../common/helpers/password.helper.js';
-
 import { comparePassword } from '../../../common/helpers/password.helper.js';
-
-import type { SessionMetadata } from '../types/auth.types.js';
-
-import { generateAccessToken, generateRefreshToken, verifyRefreshToken } from '../../../common/helpers/jwt.helper.js';
+import type { AuthTokens, SessionMetadata } from '../types/auth.types.js';
+import { generateAccessToken, generateRefreshToken, verifyRefreshToken, type RefreshTokenPayload } from '../../../common/helpers/jwt.helper.js';
 import { env } from '../../../config/env.js';
 
+
+const unauthorized = (code: ErrorCode, message: string) =>
+  new AppError({
+    statusCode: HTTP_STATUS.UNAUTHORIZED,
+    code,
+    message,
+  });
 
 export class AuthService {
   constructor(
@@ -30,7 +29,7 @@ export class AuthService {
 
 
 
-  async register(data: RegisterInput,metadata: SessionMetadata) {
+  async register(data: RegisterInput,requestMetadata: Partial<SessionMetadata> = {}) {
     const existingUser = await this.repository.findByEmail(data.email);
 
     if (existingUser) {
@@ -49,142 +48,104 @@ export class AuthService {
       password: hashedPassword,
     });
 
-    const { accessToken, refreshToken } =
-      await this.createSessionTokens(user.id,metadata);
+        const tokens = await this.createSessionTokens(user.id, { ...requestMetadata, ...data.device });
 
-    return {
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-      },
-      accessToken,
-      refreshToken,
+ return {
+      user: { id: user.id, name: user.name, email: user.email },
+      ...tokens,
     };
   }
 
-  async login(data: LoginSchema,metadata: SessionMetadata) {
+  async login(data: LoginSchema, requestMetadata: Partial<SessionMetadata> = {}) {
     const user = await this.repository.findByEmail(data.email);
 
-    if (!user) {
-      throw new AppError({
-        statusCode: HTTP_STATUS.UNAUTHORIZED,
-        code: ERROR_CODES.INVALID_CREDENTIALS,
-        message: 'Invalid email or password',
-      });
+    if (!user|| !(await comparePassword(data.password, user.password))) {
+        throw unauthorized(
+        ERROR_CODES.INVALID_CREDENTIALS,
+        'Invalid email or password.',
+      );
+      
     }
+        const tokens = await this.createSessionTokens(user.id, { ...requestMetadata, ...data.device });
 
-    const isPasswordValid = await comparePassword(
-      data.password,
-      user.password,
-    );
-
-    if (!isPasswordValid) {
-      throw new AppError({
-        statusCode: HTTP_STATUS.UNAUTHORIZED,
-        code: ERROR_CODES.INVALID_CREDENTIALS,
-        message: 'Invalid email or password',
-      });
-    }
-
-    const { accessToken, refreshToken } =
-      await this.createSessionTokens(user.id,metadata);
-
-    return {
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-      },
-      accessToken,
-      refreshToken,
+ return {
+      user: { id: user.id, name: user.name, email: user.email },
+      ...tokens,
     };
   }
 
   async refresh(
     refreshToken: string,
-  ) {
+  ):Promise<AuthTokens> {
+        let payload: RefreshTokenPayload;
 
-    const payload = verifyRefreshToken(refreshToken);
-    const session = await this.sessionRepository.findById(payload.sessionId);
-    if (!session) {
-      throw new AppError({
-        statusCode: HTTP_STATUS.NOT_FOUND,
-        code: ERROR_CODES.SESSION_NOT_FOUND,
-        message: 'Session not found.',
-      });
-    }
-  if(session.userId !== payload.sub){
-    throw new AppError({
-      statusCode: HTTP_STATUS.UNAUTHORIZED,
-      code: ERROR_CODES.UNAUTHORIZED,
-      message: 'Unauthorized refresh attempt.',
-    })
-  }
-    if (session.expiresAt < new Date()) {
-      await this.sessionRepository.delete(session.id);
-
-      throw new AppError({
-        statusCode: HTTP_STATUS.UNAUTHORIZED,
-        code: ERROR_CODES.SESSION_EXPIRED,
-        message: "Session expired.",
-      });
-    }
-    if (!session.refreshTokenHash) {
-      throw new AppError({
-        statusCode: HTTP_STATUS.UNAUTHORIZED,
-        code: ERROR_CODES.INVALID_REFRESH_TOKEN,
-        message: 'Invalid refresh token.',
-      });
-    }
-
-    const isRefreshTokenValid =
-      await comparePassword(
-        refreshToken,
-        session.refreshTokenHash,
+    try {
+        payload = verifyRefreshToken(refreshToken);
+    }catch {
+       throw unauthorized(
+        ERROR_CODES.INVALID_REFRESH_TOKEN,
+        'Refresh token is invalid or expired.',
       );
-
-    if (!isRefreshTokenValid) {
-      await this.sessionRepository.deleteAllByUserId(payload.sub);
-
-      throw new AppError({
-        statusCode: HTTP_STATUS.UNAUTHORIZED,
-        code: ERROR_CODES.INVALID_REFRESH_TOKEN,
-        message: 'Refresh token reuse detected. Please login again.',
-      });
     }
-    const newRefreshToken = generateRefreshToken({
+   
+    const session = await this.sessionRepository.findById(payload.sessionId);
+   
+    if (!session|| session.userId !== payload.sub) {
+      throw unauthorized(
+        ERROR_CODES.INVALID_REFRESH_TOKEN,
+        'Refresh token does not belong to an active session.',
+      );
+    }
+        const currentRefreshTokenHash = session.refreshTokenHash;
+
+
+    if ( session.revokedAt ||
+      session.expiresAt.getTime() <= Date.now() ||
+      !currentRefreshTokenHash) {
+  throw unauthorized(
+        ERROR_CODES.SESSION_EXPIRED,
+        'Session is expired or revoked.',
+      );
+    }
+     const isRefreshTokenValid = await comparePassword(
+      refreshToken,
+      currentRefreshTokenHash,
+    );
+  if (!isRefreshTokenValid) {
+      // Reject stale/replayed tokens without revoking other devices.
+      // A concurrent refresh may have already rotated this session's token.
+      throw unauthorized(
+        ERROR_CODES.INVALID_REFRESH_TOKEN,
+        'Refresh token is no longer valid. Please retry authentication.',
+      );
+    }
+     const newRefreshToken = generateRefreshToken({
       sub: payload.sub,
       sessionId: session.id,
     });
-
     const newRefreshTokenHash = await hashPassword(newRefreshToken);
-    const rotationSuccessded= await this.sessionRepository.rotateRefreshToken(
+    const now = new Date();
+
+    const rotated = await this.sessionRepository.rotateRefreshToken(
       session.id,
-      session.refreshTokenHash,
+      currentRefreshTokenHash,
       newRefreshTokenHash,
-      new Date(),
+      now,
+      new Date(now.getTime() + env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000),
     );
-    if(!rotationSuccessded){
-       await this.sessionRepository.deleteAllByUserId(
-      payload.sub,
-    );
-
-    throw new AppError({
-      statusCode: HTTP_STATUS.UNAUTHORIZED,
-      code: ERROR_CODES.INVALID_REFRESH_TOKEN,
-      message:
-        'Refresh token reuse detected. Please login again.',
-    });
+ if (!rotated) {
+      // Another request may have rotated the token first. Do not revoke
+      // the account's other sessions, or even this session, on this race.
+      throw unauthorized(
+        ERROR_CODES.INVALID_REFRESH_TOKEN,
+        'Refresh token was already rotated. Retry with the latest cookie.',
+      );
     }
-
-    const accessToken = generateAccessToken({
-      sub: payload.sub,
-    });
-
-
-    return {
-      accessToken,
+       return {
+      accessToken: generateRefreshToken({
+        sub: payload.sub,
+        sessionId: session.id,
+      }),
       refreshToken: newRefreshToken,
     };
   }
@@ -211,78 +172,68 @@ export class AuthService {
   }
 
 
-  private async createSessionTokens(userId: string ,metadata:SessionMetadata) {
-    const session = await this.sessionRepository.create({
-   
-      user: {
-        connect: {
-          id: userId,
-        },
-      },
-      expiresAt: new Date(
-        Date.now() + env.JWT_REFRESH_EXPIRES_IN_DAYS *
-        24 *
-        60 *
-        60 *
-        1000,
-      ),
-        ipAddress: metadata.ipAddress ?? null,
-    userAgent: metadata.userAgent ?? null,
-
-
-      lastUsedAt: new Date(),
-    });
-
+  private async createSessionTokens(
+    userId: string ,
+    metadata:SessionMetadata
+  ): Promise<AuthTokens> {
+    const sessionId = randomUUID();
+    const expiresAt = new Date(
+      Date.now() +
+        env.JWT_REFRESH_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000,
+    );
     const refreshToken = generateRefreshToken({
       sub: userId,
-      sessionId: session.id,
+      sessionId,
     });
+        const refreshTokenHash = await hashPassword(refreshToken);
 
-    const refreshTokenHash = await hashPassword(refreshToken);
-
-    await this.sessionRepository.update(
-  session.id,
-  {
-    refreshTokenHash: refreshTokenHash,
-  
-  },
-);
-
-
-
-    const accessToken = generateAccessToken({
-      sub: userId,
+    //
+      await this.sessionRepository.create({
+      id: sessionId,
+      user: { connect: { id: userId } },
+      deviceId: metadata.deviceId,
+      deviceName: metadata.deviceName ?? null,
+      deviceType: metadata.deviceType ?? null,
+      platform: metadata.platform ?? null,
+      osVersion: metadata.osVersion ?? null,
+      appVersion: metadata.appVersion ?? null,
+      ipAddress: metadata.ipAddress ?? null,
+      userAgent: metadata.userAgent ?? null,
+      expiresAt,
+      lastUsedAt: new Date(),
+      refreshTokenHash,
     });
-
-    return {
-      accessToken,
+     return {
+      accessToken: generateAccessToken({
+        sub: userId,
+        sessionId,
+      }),
       refreshToken,
     };
+
   }
 
-  async logout(refreshToken: string) : Promise<void>{
-    const payload = verifyRefreshToken(refreshToken);
-    const session = await this.sessionRepository.findById(payload.sessionId);
-       if (!session) {
-      throw new AppError ({
-        statusCode: HTTP_STATUS.NOT_FOUND,      
-        code: ERROR_CODES.SESSION_NOT_FOUND,
-         message: 'Session not found .',
-
-      })
-    }         
-    if(session?.userId !== payload.sub){
-      throw new AppError({
-        statusCode: HTTP_STATUS.UNAUTHORIZED,
-        code: ERROR_CODES.UNAUTHORIZED,
-        message: 'Unauthorized logout attempt.',
-      })
+   async logout(refreshToken: string): Promise<void> {
+    let payload: RefreshTokenPayload;
+    try {
+      payload = verifyRefreshToken(refreshToken);
+    } catch {
+      // Logout is idempotent: an invalid/expired cookie should still be cleared.
+      return;
     }
- 
 
-    await this.sessionRepository.delete(session.id);
-    
+    const session = await this.sessionRepository.findById(payload.sessionId);
+    if (!session || session.userId !== payload.sub || !session.refreshTokenHash) {
+      return;
+    }
 
+    const isCurrentToken = await comparePassword(
+      refreshToken,
+      session.refreshTokenHash,
+    );
+
+    if (isCurrentToken) {
+      await this.sessionRepository.revokeById(session.id, 'USER_LOGOUT');
+    }
   }
 }
-

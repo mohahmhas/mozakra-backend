@@ -1,10 +1,19 @@
 import type { User } from '../../../generated/prisma/client.js';
 
-export interface SessionMetadata {
-  ipAddress?: string;
-  userAgent?: string;
 
+export interface SessionMetadata {
+  deviceId: string;
+
+  deviceName?: string | undefined;
+  deviceType?: string | undefined;
+  platform?: string | undefined;
+  osVersion?: string | undefined;
+  appVersion?: string | undefined;
+
+  ipAddress?: string | undefined;
+  userAgent?: string | undefined;
 }
+
 
 export interface AuthTokens {
   accessToken: string;
