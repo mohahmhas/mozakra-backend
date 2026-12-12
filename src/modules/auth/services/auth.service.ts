@@ -48,11 +48,11 @@ export class AuthService {
       password: hashedPassword,
     });
 
-        const tokens = await this.createSessionTokens(user.id, { ...requestMetadata, ...data.device });
+        // const tokens = await this.createSessionTokens(user.id, { ...requestMetadata, ...data.device });
 
  return {
       user: { id: user.id, name: user.name, email: user.email },
-      ...tokens,
+     verificationRequired: true,
     };
   }
 
@@ -66,6 +66,13 @@ export class AuthService {
       );
       
     }
+    if (!user.isEmailVerified) {
+  throw new AppError({
+    statusCode: HTTP_STATUS.FORBIDDEN,
+    code: ERROR_CODES.EMAIL_NOT_VERIFIED,
+    message: 'Please verify your email address before logging in.',
+  });
+}
         const tokens = await this.createSessionTokens(user.id, { ...requestMetadata, ...data.device });
 
  return {
@@ -142,7 +149,7 @@ export class AuthService {
       );
     }
        return {
-      accessToken: generateRefreshToken({
+      accessToken: generateAccessToken({
         sub: payload.sub,
         sessionId: session.id,
       }),
