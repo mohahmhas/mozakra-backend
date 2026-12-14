@@ -1,7 +1,7 @@
 import { env } from '../../../config/env.js';
 import { AppError } from '../../../common/errors/app-error.js';
-import { EmailVerificationRepository } from '../repositories/email-verification.repository.js';
-import { AuthRepository } from '../repositories/auth.repository.js';
+import { EmailVerificationRepository } from '../../auth/repositories/email-verification.repository.js';
+import { AuthRepository } from '../../auth/repositories/auth.repository.js';
 import { emailService } from '../../../infrastructure/email.service.js';
 import {
   generateOtp,

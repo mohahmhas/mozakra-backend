@@ -10,6 +10,8 @@ import { hashPassword } from '../../../common/helpers/password.helper.js';
 import { comparePassword } from '../../../common/helpers/password.helper.js';
 import type { AuthTokens, SessionMetadata } from '../types/auth.types.js';
 import { generateAccessToken, generateRefreshToken, verifyRefreshToken, type RefreshTokenPayload } from '../../../common/helpers/jwt.helper.js';
+import { EmailVerificationService } from './email-verification.service.js';
+import { EmailVerificationRepository } from '../repositories/email-verification.repository.js';
 import { env } from '../../../config/env.js';
 
 
@@ -20,12 +22,25 @@ const unauthorized = (code: ErrorCode, message: string) =>
     message,
   });
 
-export class AuthService {
-  constructor(
-    private readonly repository = new AuthRepository(),
-    private readonly sessionRepository = new SessionRepository(),
+export class AuthService {private readonly repository: AuthRepository;
+  private readonly sessionRepository: SessionRepository;
+  private readonly emailVerificationService: EmailVerificationService;
 
-  ) { }
+  constructor(
+    repository = new AuthRepository(),
+    sessionRepository = new SessionRepository(),
+    emailVerificationService?: EmailVerificationService,
+  ) {
+    this.repository = repository;
+    this.sessionRepository = sessionRepository;
+
+    this.emailVerificationService =
+      emailVerificationService ??
+      new EmailVerificationService(
+        new EmailVerificationRepository(),
+        repository,
+      );
+  }
 
 
 
@@ -48,11 +63,19 @@ export class AuthService {
       password: hashedPassword,
     });
 
-        // const tokens = await this.createSessionTokens(user.id, { ...requestMetadata, ...data.device });
+  // Send email verification code.
+  let emailSent = true;
+
+  try {
+    await this.emailVerificationService.sendVerificationCode(user.id);
+  } catch {
+    emailSent = false;
+  }
 
  return {
       user: { id: user.id, name: user.name, email: user.email },
      verificationRequired: true,
+     emailSent,
     };
   }
 
