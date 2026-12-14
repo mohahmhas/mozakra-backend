@@ -282,6 +282,8 @@ model EmailVerification {
 
   lastSentAt DateTime @default(now())
 
+  verifiedAt DateTime?
+
   createdAt DateTime @default(now())
 
   updatedAt DateTime @updatedAt

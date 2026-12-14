@@ -6,10 +6,12 @@ import { registerRoutes } from "./routes/index.js";
 import { notFoundMiddleware } from "./middlewares/notFound.middleware.js";
 import { errorMiddleware } from "./middlewares/error.middleware.js";
 
+
 const app = express();
 
 
 registerMiddlewares(app);
+
 
 
 registerRoutes(app);

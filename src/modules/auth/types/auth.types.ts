@@ -27,3 +27,16 @@ export interface AuthResponse {
   refreshToken: string;
   
 }
+export interface RegisterResponse {
+  user: Pick<User, 'id' | 'name' | 'email'>;
+  verificationRequired: true;
+  emailSent: boolean;
+}
+
+export interface VerifyEmailResponse {
+  verified: boolean;
+}
+
+export interface ResendVerificationResponse {
+  message: string;
+}
