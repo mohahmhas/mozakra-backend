@@ -6,6 +6,7 @@ import { HTTP_STATUS } from '../../../common/constants/http-status.js';
 import { ERROR_CODES } from '../../../common/constants/error-codes.js';
 import type { AuthTokens, SessionMetadata } from '../types/auth.types.js';
 import { env } from '../../../config/env.js';
+import type { verifyAccessToken } from '../../../common/helpers/jwt.helper.js';
 
 
 const refreshCookieOptions = {
@@ -96,22 +97,30 @@ export class AuthController {
   };
 
   register = async (req: Request, res: Response): Promise<void> => {
-    const metadata: Partial<SessionMetadata> = {};
-    if (req.ip) metadata.ipAddress = req.ip;
+  const metadata: Partial<SessionMetadata> = {};
 
-    const userAgent = req.get('user-agent');
-    if (userAgent) metadata.userAgent = userAgent;
+  if (req.ip) {
+    metadata.ipAddress = req.ip;
+  }
 
-    const result = await this.service.register(req.body, metadata);
+  const userAgent = req.get('user-agent');
 
-    res.cookie('refreshToken', result.refreshToken, refreshCookieOptions);
-    res.status(201).json({
-      success: true,
-      message: 'User registered successfully.',
-      data: {
-        user: result.user,
-        accessToken: result.accessToken,
-      },
-    });
-  };
+  if (userAgent) {
+    metadata.userAgent = userAgent;
+  }
+
+  const result = await this.service.register(req.body, metadata);
+
+  res.status(201).json({
+    success: true,
+    message: result.emailSent
+      ? 'Registration successful. Please verify your email.'
+      : 'Registration successful, but verification email could not be sent. Please request a new code.',
+    data: {
+      user: result.user,
+      verificationRequired: result.verificationRequired,
+      emailSent: result.emailSent,
+    },
+  });
+};
 }

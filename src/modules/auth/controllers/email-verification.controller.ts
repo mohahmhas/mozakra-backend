@@ -4,7 +4,7 @@ import type {
   NextFunction,
 } from 'express';
 
-import { EmailVerificationService } from '../../email-verification/service/email-verification.service.js';
+import { EmailVerificationService } from '../services/email-verification.service.js';
 
 import { EmailVerificationRepository } from '../repositories/email-verification.repository.js';
 
